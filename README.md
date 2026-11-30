@@ -106,7 +106,7 @@ fetch('/api/chirps/123e4567-e89b-12d3-a456-426614174000/like', {
 
 ### POST /api/sentiment
 
-The class demo classifies one chirp on 1 December 2026, Europe/Stockholm time. Send only `content`, with 1–280 characters, and the temporary `X-Class-Code` header provided in class. The server chooses Jev and the sentiment question.
+The demo classifies one chirp. The class code works on 1 December 2026, Europe/Stockholm time. Absent students should ask the teacher on Slack for a separate make-up code, valid 1–6 December. Send either code in the same `X-Class-Code` header, with only `content` containing 1–280 characters. The server chooses Jev and the sentiment question.
 
 ```javascript
 const response = await fetch('https://hyperchirp.vercel.app/api/sentiment', {
@@ -126,18 +126,18 @@ A successful response is `{ "sentiment": "Positive", "confidence": 0.9 }`. The s
 
 Classification alone does not save or change a chirp. Pass the returned `sentiment` to `POST /api/chirps` when creating a chirp to persist its label.
 
-The endpoint returns `400` for invalid input, `401` for a wrong class code, `403` outside the class day, `413` for a body larger than 4096 bytes, `415` for a content type other than JSON, `429` for the shared limit or a concurrent counter update, `502` for provider errors, and `503` when disabled or configuration/storage is unavailable. A busy `429` includes `Retry-After: 1`.
+The endpoint returns `400` for invalid input, `401` for a wrong access code, `403` outside the supplied code's access window, `413` for a body larger than 4096 bytes, `415` for a content type other than JSON, `429` for the shared limit or a concurrent counter update, `502` for provider errors, and `503` when disabled or configuration/storage is unavailable. A busy `429` includes `Retry-After: 1`.
 
 #### Teacher setup
 
-1. Add your Vercel AI Gateway key as `TYPESAFE_API_KEY` and a temporary `SENTIMENT_CLASS_CODE` to the Hyper Chirp Production environment. The variable name is retained for this deployment. Keep the Gateway key server-side.
+1. Add your Vercel AI Gateway key as `TYPESAFE_API_KEY`, a temporary `SENTIMENT_CLASS_CODE`, and an optional distinct `SENTIMENT_MAKEUP_CODE` to the Hyper Chirp Production environment. The Gateway variable name is retained for this deployment. Keep the Gateway key server-side and distribute the make-up code privately on Slack. Without a make-up code, class-day access still works.
 2. Connect the private `hyper-chirp-sentiment-budget` Blob store to Production.
 3. Create `sentiment/2026-12-01.json` in that store containing `{ "remainingRequests": 1000 }`. Leave the counter in place across deployments.
 4. Set `SENTIMENT_ENABLED=true` and deploy. Setting it to `false` and redeploying turns off the endpoint.
 
-The fixed availability window is 2026-11-30 23:00 UTC through 2026-12-01 23:00 UTC, with the end excluded. This is the calendar day 1 December in Stockholm.
+Both codes open at 2026-11-30 23:00 UTC, the start of 1 December in Stockholm. The class code closes at 2026-12-01 23:00 UTC. The make-up code closes at 2026-12-06 23:00 UTC, the end of Sunday 6 December in Stockholm. End times are excluded. The make-up code does not extend the class code's window.
 
-Before every provider attempt, an uncached read and conditional Blob write reserve one of the shared 1,000 calls. Competing writes fail closed, and failed provider calls still consume their slot. The endpoint makes one request with the pinned `typesafe-ai/jev-1.14.0` model through `https://ai-gateway.vercel.sh/typesafe/v1/systemone` and does not retry or enable long context.
+Both codes use the same counter and share 1,000 total attempts; there is no separate make-up allowance or counter reset. Before every provider attempt, an uncached read and conditional Blob write reserve a call. Competing writes fail closed, and failed provider calls still consume their slot. The endpoint makes one request with the pinned `typesafe-ai/jev-1.14.0` model through `https://ai-gateway.vercel.sh/typesafe/v1/systemone` and does not retry or enable long context.
 
 At the [published Gateway model price](https://vercel.com/ai-gateway/models/jev), 1,000 requests at the model’s full 32,000-token context cost less than $1.35 in inference fees. This conservative ceiling fits the approved $5 class budget. Gateway spending budgets are soft caps, so the endpoint enforces its own shared call counter. Other traffic on the Gateway account and Vercel hosting/storage costs are separate. Do not replenish or reset the class counter while the demo is running. The [Gateway TypeSafe API documentation](https://vercel.com/docs/ai-gateway/sdks-and-apis/typesafe) describes the provider request and response format.
 

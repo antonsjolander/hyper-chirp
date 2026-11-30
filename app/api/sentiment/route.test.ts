@@ -8,6 +8,7 @@ vi.mock('@/lib/sentiment-budget', () => ({ reserveSentimentCall: vi.fn() }));
 const endpoint = 'http://localhost:3000/api/sentiment';
 const apiKey = 'test-key-not-real';
 const classCode = 'class-test';
+const makeupCode = 'makeup-test';
 
 function request(body: unknown = { content: 'I loved the workshop!' }, headers: Record<string, string> = {}) {
   return new NextRequest(endpoint, {
@@ -31,6 +32,7 @@ describe('POST /api/sentiment', () => {
     vi.stubEnv('SENTIMENT_ENABLED', 'true');
     vi.stubEnv('TYPESAFE_API_KEY', apiKey);
     vi.stubEnv('SENTIMENT_CLASS_CODE', classCode);
+    vi.stubEnv('SENTIMENT_MAKEUP_CODE', makeupCode);
     vi.stubEnv('BLOB_READ_WRITE_TOKEN', 'test-blob-token');
     vi.stubEnv('BLOB_STORE_ID', '');
     vi.stubGlobal('fetch', fetchMock);
@@ -67,6 +69,58 @@ describe('POST /api/sentiment', () => {
     expect((await POST(request())).status).toBe(403);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(reserveSentimentCall).not.toHaveBeenCalled();
+  });
+
+  it.each(['2026-11-30T23:00:00Z', '2026-12-02T10:00:00Z', '2026-12-06T22:59:59Z'])('accepts the make-up code during its own window at %s', async time => {
+    vi.setSystemTime(new Date(time));
+    const response = await POST(request(undefined, { 'X-Class-Code': makeupCode }));
+    expect(response.status).toBe(200);
+    expect(reserveSentimentCall).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['2026-11-30T22:59:59Z', '2026-12-06T23:00:00Z', '2026-12-07T10:00:00Z'])('rejects the make-up code outside its window at %s', async time => {
+    vi.setSystemTime(new Date(time));
+    expect((await POST(request(undefined, { 'X-Class-Code': makeupCode }))).status).toBe(403);
+    expect(reserveSentimentCall).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not extend the class code when make-up access is open', async () => {
+    vi.setSystemTime(new Date('2026-12-02T10:00:00Z'));
+    expect((await POST(request())).status).toBe(403);
+    expect(reserveSentimentCall).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['', undefined])('keeps class access working without a make-up code (%s) and never accepts an empty code', async code => {
+    vi.stubEnv('SENTIMENT_MAKEUP_CODE', code);
+    expect((await POST(request())).status).toBe(200);
+    vi.clearAllMocks();
+    expect((await POST(request(undefined, { 'X-Class-Code': '' }))).status).toBe(401);
+    expect(reserveSentimentCall).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects a wrong code after class while make-up access is open', async () => {
+    vi.setSystemTime(new Date('2026-12-02T10:00:00Z'));
+    expect((await POST(request(undefined, { 'X-Class-Code': 'wrong-code' }))).status).toBe(401);
+    expect(reserveSentimentCall).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [classCode, '2026-12-01T23:00:00Z'],
+    [makeupCode, '2026-12-06T23:00:00Z'],
+  ])('rechecks the selected code expiry after reserving a call', async (code, expiresAt) => {
+    vi.setSystemTime(new Date(Date.parse(expiresAt) - 1));
+    vi.mocked(reserveSentimentCall).mockImplementationOnce(async () => {
+      vi.setSystemTime(new Date(expiresAt));
+      return 'reserved';
+    });
+    expect((await POST(request(undefined, { 'X-Class-Code': code }))).status).toBe(403);
+    expect(reserveSentimentCall).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it.each(['SENTIMENT_ENABLED', 'TYPESAFE_API_KEY', 'SENTIMENT_CLASS_CODE', 'BLOB_READ_WRITE_TOKEN'])('fails closed when %s is missing', async name => {

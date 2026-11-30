@@ -6,7 +6,8 @@ import { validateContent } from '@/lib/utils';
 export const dynamic = 'force-dynamic';
 
 const opensAt = Date.parse('2026-11-30T23:00:00Z');
-const closesAt = Date.parse('2026-12-01T23:00:00Z');
+const classClosesAt = Date.parse('2026-12-01T23:00:00Z');
+const makeupClosesAt = Date.parse('2026-12-06T23:00:00Z');
 const maxBodyBytes = 4096;
 const sentiments = {
   Positive: 'Expresses happiness, appreciation, satisfaction, or enthusiasm.',
@@ -35,8 +36,8 @@ export async function POST(request: NextRequest) {
   if (process.env.SENTIMENT_ENABLED !== 'true') {
     return reply({ error: 'The class sentiment demo is not enabled.' }, 503);
   }
-  if (Date.now() < opensAt || Date.now() >= closesAt) {
-    return reply({ error: 'This demo is available on 1 December 2026, Europe/Stockholm time.' }, 403);
+  if (Date.now() < opensAt || Date.now() >= makeupClosesAt) {
+    return reply({ error: 'Sentiment access is available 1–6 December 2026, Europe/Stockholm time, with the appropriate code.' }, 403);
   }
   const key = process.env.TYPESAFE_API_KEY;
   const classCode = process.env.SENTIMENT_CLASS_CODE;
@@ -45,8 +46,15 @@ export async function POST(request: NextRequest) {
   }
   const supplied = request.headers.get('X-Class-Code') ?? '';
   const hash = (value: string) => createHash('sha256').update(value).digest();
-  if (!timingSafeEqual(hash(supplied), hash(classCode))) {
-    return reply({ error: 'Enter the class code provided by your teacher.' }, 401);
+  const access = [
+    { code: classCode, closesAt: classClosesAt },
+    { code: process.env.SENTIMENT_MAKEUP_CODE, closesAt: makeupClosesAt },
+  ].find(({ code }) => code && timingSafeEqual(hash(supplied), hash(code)));
+  if (!access) {
+    return reply({ error: 'Enter the class or make-up code provided by your teacher.' }, 401);
+  }
+  if (Date.now() >= access.closesAt) {
+    return reply({ error: 'This access code has expired. Ask your teacher on Slack about the make-up assignment.' }, 403);
   }
   if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     return reply({ error: 'Send Content-Type application/json.' }, 415);
@@ -92,8 +100,8 @@ export async function POST(request: NextRequest) {
   if (reservation !== 'reserved') {
     return reply({ error: 'The class usage counter is unavailable. Try again later.' }, 503);
   }
-  if (Date.now() >= closesAt) {
-    return reply({ error: 'The class sentiment demo has closed.' }, 403);
+  if (Date.now() >= access.closesAt) {
+    return reply({ error: 'This sentiment access code has expired.' }, 403);
   }
 
   try {
