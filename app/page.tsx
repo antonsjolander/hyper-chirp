@@ -21,6 +21,14 @@ export default function Home() {
     likeChirp: `fetch('${baseUrl}/api/chirps/{id}/like', {
   method: 'POST'
 }).then(res => res.json());`,
+    classifySentiment: `fetch('${baseUrl}/api/sentiment', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-Class-Code': 'code-from-class'
+  },
+  body: JSON.stringify({ content: 'I loved the workshop!' })
+}).then(res => res.json()).then(data => console.log(data));`,
   };
 
   const endpoints = [
@@ -44,6 +52,13 @@ export default function Home() {
       params: '—',
       body: '—',
       response: '200: Updated chirp | 404: Chirp not found',
+    },
+    {
+      method: 'POST',
+      path: '/api/sentiment',
+      params: 'X-Class-Code request header supplied in class',
+      body: 'content (1–280 characters)',
+      response: '200: Sentiment and confidence | 400: Invalid input | 401: Wrong class code | 403: Outside class day | 429: Shared limit or busy | 503: Unavailable',
     },
     {
       method: 'GET',
@@ -98,6 +113,21 @@ export default function Home() {
                   <code>{examples.likeChirp}</code>
                 </pre>
                 <CopyButton text={examples.likeChirp} />
+              </div>
+            </div>
+
+            <div>
+              <p className="text-[17px] mb-3 font-medium">Class sentiment demo</p>
+              <p className="text-[15px] text-[#5c5852] mb-3">
+                Available on 1 December 2026 in Europe/Stockholm time with the code provided in class.
+                Returns sentiment and confidence. Confidence expresses uncertainty and a prediction can be wrong.
+                Use the returned sentiment in POST /api/chirps to save it with a new chirp.
+              </p>
+              <div className="bg-[#d3cec6] p-5 rounded relative">
+                <pre className="text-[14px] overflow-x-auto mb-3 notranslate" translate="no">
+                  <code>{examples.classifySentiment}</code>
+                </pre>
+                <CopyButton text={examples.classifySentiment} />
               </div>
             </div>
           </div>

@@ -2,12 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { POST } from '@/app/api/chirps/[id]/like/route';
 import { NextRequest } from 'next/server';
 
-// Mock Supabase client
-vi.mock('@/lib/supabase', () => ({
-  getSupabaseClient: vi.fn(() => ({
-    rpc: vi.fn(),
-  })),
-}));
+const mocks = vi.hoisted(() => ({ getSupabaseClient: vi.fn() }));
+
+vi.mock('@/lib/supabase', () => ({ getSupabaseClient: mocks.getSupabaseClient }));
 
 describe('POST /api/chirps/[id]/like', () => {
   beforeEach(() => {
@@ -28,15 +25,14 @@ describe('POST /api/chirps/[id]/like', () => {
   });
 
   it('should return 404 when post not found (RPC error with "Post not found")', async () => {
-    const { getSupabaseClient } = await import('@/lib/supabase');
     const mockRpc = vi.fn().mockResolvedValue({
       data: null,
       error: { message: 'Post not found', code: 'P0001' },
     });
 
-    vi.mocked(getSupabaseClient).mockReturnValue({
+    mocks.getSupabaseClient.mockReturnValue({
       rpc: mockRpc,
-    } as ReturnType<typeof getSupabaseClient>);
+    });
 
     const request = new NextRequest('http://localhost:3000/api/chirps/123e4567-e89b-12d3-a456-426614174000/like', {
       method: 'POST',
@@ -54,7 +50,6 @@ describe('POST /api/chirps/[id]/like', () => {
   });
 
   it('should return 200 with updated post on success', async () => {
-    const { getSupabaseClient } = await import('@/lib/supabase');
     const mockPost = {
       id: '123e4567-e89b-12d3-a456-426614174000',
       created_at: '2026-10-17T10:30:00Z',
@@ -72,9 +67,9 @@ describe('POST /api/chirps/[id]/like', () => {
       error: null,
     });
 
-    vi.mocked(getSupabaseClient).mockReturnValue({
+    mocks.getSupabaseClient.mockReturnValue({
       rpc: mockRpc,
-    } as ReturnType<typeof getSupabaseClient>);
+    });
 
     const request = new NextRequest('http://localhost:3000/api/chirps/123e4567-e89b-12d3-a456-426614174000/like', {
       method: 'POST',
@@ -90,15 +85,14 @@ describe('POST /api/chirps/[id]/like', () => {
   });
 
   it('should return 500 for other RPC errors', async () => {
-    const { getSupabaseClient } = await import('@/lib/supabase');
     const mockRpc = vi.fn().mockResolvedValue({
       data: null,
       error: { message: 'Database connection failed', code: '08000' },
     });
 
-    vi.mocked(getSupabaseClient).mockReturnValue({
+    mocks.getSupabaseClient.mockReturnValue({
       rpc: mockRpc,
-    } as ReturnType<typeof getSupabaseClient>);
+    });
 
     const request = new NextRequest('http://localhost:3000/api/chirps/123e4567-e89b-12d3-a456-426614174000/like', {
       method: 'POST',
