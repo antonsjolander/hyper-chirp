@@ -44,7 +44,7 @@ export async function POST(request: NextRequest) {
   if (Date.now() < opensAt || Date.now() >= makeupClosesAt) {
     return reply({ error: 'Sentiment access is available 1–6 December 2026, Europe/Stockholm time, with the appropriate code.' }, 403);
   }
-  const key = process.env.TYPESAFE_API_KEY;
+  const key = process.env.TYPESAFE_DIRECT_API_KEY;
   const classCode = process.env.SENTIMENT_CLASS_CODE;
   if (!key || !classCode || !(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID)) {
     return reply({ error: 'The class sentiment demo is not configured.' }, 503);
@@ -126,17 +126,17 @@ export async function POST(request: NextRequest) {
   };
   const log = (level: 'info' | 'error', event: string, details: Record<string, unknown> = {}) => {
     console[level](JSON.stringify({
-      event, model: 'typesafe-ai/jev-1.14.0', upstreamStatus, upstreamRequestId,
+      event, provider: 'typesafe', model: 'jev-1.14.0', upstreamStatus, upstreamRequestId,
       durationMs: Date.now() - startedAt, ...details,
     }));
   };
 
   try {
-    const response = await fetch('https://ai-gateway.vercel.sh/typesafe/v1/systemone', {
+    const response = await fetch('https://api.typesafe.ai/v1/systemone', {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'typesafe-ai/jev-1.14.0',
+        model: 'jev-1.14.0',
         state: validation.value,
         questions: {
           sentiment: {
@@ -156,7 +156,7 @@ export async function POST(request: NextRequest) {
       const failure: unknown = await response.json().catch(() => null);
       const top = object(failure);
       const error = object(top.error);
-      log('error', 'sentiment_gateway_http_error', {
+      log('error', 'sentiment_typesafe_http_error', {
         errorType: safe(error.type ?? top.error_type),
         errorCode: safe(error.code ?? top.code),
         message: safe(error.message ?? top.message),
@@ -170,7 +170,7 @@ export async function POST(request: NextRequest) {
         || !Object.hasOwn(sentiments, answer.choice)
         || typeof answer.confidence !== 'number' || !Number.isFinite(answer.confidence)
         || answer.confidence < 0 || answer.confidence > 1) {
-      log('error', 'sentiment_gateway_invalid_answer', {
+      log('error', 'sentiment_typesafe_invalid_answer', {
         hasAnswers: Boolean(result?.answers),
         hasSentiment: Boolean(answer),
         isChoice: answer?.type === 'choice',
@@ -180,13 +180,11 @@ export async function POST(request: NextRequest) {
       });
       return reply({ error: 'The sentiment service returned an invalid result.' }, 502);
     }
-    log('info', 'sentiment_gateway_success', {
-      generationId: safe(result?.provider_metadata?.gateway?.generationId),
-    });
+    log('info', 'sentiment_typesafe_success');
     return reply({ sentiment: answer.choice, confidence: answer.confidence });
   } catch (error) {
     const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
-    log('error', 'sentiment_gateway_exception', {
+    log('error', 'sentiment_typesafe_exception', {
       stage,
       failureKind: timedOut ? 'timeout' : stage === 'response_json' && error instanceof SyntaxError ? 'invalid_json' : 'network',
     });
