@@ -58,7 +58,7 @@ export default function Home() {
       path: '/api/sentiment',
       params: 'X-Class-Code request header supplied by your teacher',
       body: 'content (1–280 characters)',
-      response: '200: Sentiment and confidence | 400: Invalid input | 401: Wrong access code | 403: Outside code access window | 429: Shared limit or busy | 503: Unavailable',
+      response: '200: Sentiment and confidence | 400: Invalid input | 401: Wrong access code | 429: Shared limit or busy | 503: Unavailable',
     },
     {
       method: 'GET',
@@ -119,8 +119,8 @@ export default function Home() {
             <div>
               <p className="text-[17px] mb-3 font-medium">Class sentiment demo</p>
               <p className="text-[15px] text-[#5c5852] mb-3">
-                The class code works on 1 December 2026 in Europe/Stockholm time.
-                Missed class? Ask your teacher on Slack for the separate make-up code, valid 1–6 December.
+                Both access codes have no date restrictions.
+                Missed class? Ask your teacher on Slack for the separate make-up code.
                 Both codes share the same 1,000-attempt allowance.
                 Returns sentiment and confidence. Confidence expresses uncertainty and a prediction can be wrong.
                 Use the returned sentiment in POST /api/chirps to save it with a new chirp.

@@ -67,33 +67,19 @@ describe('POST /api/sentiment', () => {
     expect(vi.mocked(reserveSentimentCall).mock.invocationCallOrder[0]).toBeLessThan(fetchMock.mock.invocationCallOrder[0]);
   });
 
-  it.each(['2026-11-30T22:59:59Z', '2026-12-01T23:00:00Z'])('closes outside the class day at %s', async time => {
+  it.each([
+    [classCode, '2026-11-01T10:00:00Z'],
+    [makeupCode, '2026-11-01T10:00:00Z'],
+    [classCode, '2026-12-02T10:00:00Z'],
+    [makeupCode, '2026-12-02T10:00:00Z'],
+    [classCode, '2030-01-01T10:00:00Z'],
+    [makeupCode, '2030-01-01T10:00:00Z'],
+  ])('accepts valid code %s without date restrictions at %s', async (code, time) => {
     vi.setSystemTime(new Date(time));
-    expect((await POST(request())).status).toBe(403);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(reserveSentimentCall).not.toHaveBeenCalled();
-  });
-
-  it.each(['2026-11-30T23:00:00Z', '2026-12-02T10:00:00Z', '2026-12-06T22:59:59Z'])('accepts the make-up code during its own window at %s', async time => {
-    vi.setSystemTime(new Date(time));
-    const response = await POST(request(undefined, { 'X-Class-Code': makeupCode }));
+    const response = await POST(request(undefined, { 'X-Class-Code': code }));
     expect(response.status).toBe(200);
     expect(reserveSentimentCall).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(['2026-11-30T22:59:59Z', '2026-12-06T23:00:00Z', '2026-12-07T10:00:00Z'])('rejects the make-up code outside its window at %s', async time => {
-    vi.setSystemTime(new Date(time));
-    expect((await POST(request(undefined, { 'X-Class-Code': makeupCode }))).status).toBe(403);
-    expect(reserveSentimentCall).not.toHaveBeenCalled();
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('does not extend the class code when make-up access is open', async () => {
-    vi.setSystemTime(new Date('2026-12-02T10:00:00Z'));
-    expect((await POST(request())).status).toBe(403);
-    expect(reserveSentimentCall).not.toHaveBeenCalled();
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it.each(['', undefined])('keeps class access working without a make-up code (%s) and never accepts an empty code', async code => {
@@ -105,27 +91,6 @@ describe('POST /api/sentiment', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('rejects a wrong code after class while make-up access is open', async () => {
-    vi.setSystemTime(new Date('2026-12-02T10:00:00Z'));
-    expect((await POST(request(undefined, { 'X-Class-Code': 'wrong-code' }))).status).toBe(401);
-    expect(reserveSentimentCall).not.toHaveBeenCalled();
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    [classCode, '2026-12-01T23:00:00Z'],
-    [makeupCode, '2026-12-06T23:00:00Z'],
-  ])('rechecks the selected code expiry after reserving a call', async (code, expiresAt) => {
-    vi.setSystemTime(new Date(Date.parse(expiresAt) - 1));
-    vi.mocked(reserveSentimentCall).mockImplementationOnce(async () => {
-      vi.setSystemTime(new Date(expiresAt));
-      return 'reserved';
-    });
-    expect((await POST(request(undefined, { 'X-Class-Code': code }))).status).toBe(403);
-    expect(reserveSentimentCall).toHaveBeenCalledTimes(1);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
   it.each(['SENTIMENT_ENABLED', 'TYPESAFE_DIRECT_API_KEY', 'SENTIMENT_CLASS_CODE', 'BLOB_READ_WRITE_TOKEN'])('fails closed when %s is missing', async name => {
     vi.stubEnv(name, '');
     expect((await POST(request())).status).toBe(503);
@@ -133,8 +98,14 @@ describe('POST /api/sentiment', () => {
     expect(reserveSentimentCall).not.toHaveBeenCalled();
   });
 
-  it('rejects a wrong class code before spending any budget', async () => {
-    const response = await POST(request(undefined, { 'X-Class-Code': 'wrong-code' }));
+  it.each([undefined, '', 'wrong-code'])('rejects missing or incorrect access code %s before spending any budget', async code => {
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    if (code !== undefined) headers.set('X-Class-Code', code);
+    const response = await POST(new NextRequest(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ content: 'I loved the workshop!' }),
+    }));
     expect(response.status).toBe(401);
     expect(response.headers.get('Access-Control-Allow-Headers')).toContain('X-Class-Code');
     expect(fetchMock).not.toHaveBeenCalled();
