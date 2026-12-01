@@ -16,6 +16,11 @@ const sentiments = {
   Chaotic: 'Playful chaos, exaggerated deadline panic, or a deliberately frantic tone.',
 };
 
+function object(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : {};
+}
+
 function reply(body: unknown, status = 200, retryAfter?: string) {
   const headers = new Headers({
     'Access-Control-Allow-Origin': '*',
@@ -104,6 +109,28 @@ export async function POST(request: NextRequest) {
     return reply({ error: 'This sentiment access code has expired.' }, 403);
   }
 
+  const startedAt = Date.now();
+  let upstreamStatus: number | undefined;
+  let upstreamRequestId: string | undefined;
+  let stage: 'request' | 'response_json' = 'request';
+  const sensitiveValues = [key, classCode, process.env.SENTIMENT_MAKEUP_CODE, validation.value]
+    .filter((value): value is string => typeof value === 'string' && value.length > 0);
+  const safe = (value: unknown) => {
+    if (typeof value !== 'string') return undefined;
+    let text = value;
+    for (const secret of sensitiveValues) {
+      text = text.replaceAll(secret, '[redacted]')
+        .replaceAll(JSON.stringify(secret).slice(1, -1), '[redacted]');
+    }
+    return text.replace(/Bearer\s+\S+|\b(?:vck_|sk-)[A-Za-z0-9_-]+/gi, '[redacted]').slice(0, 500);
+  };
+  const log = (level: 'info' | 'error', event: string, details: Record<string, unknown> = {}) => {
+    console[level](JSON.stringify({
+      event, model: 'typesafe-ai/jev-1.14.0', upstreamStatus, upstreamRequestId,
+      durationMs: Date.now() - startedAt, ...details,
+    }));
+  };
+
   try {
     const response = await fetch('https://ai-gateway.vercel.sh/typesafe/v1/systemone', {
       method: 'POST',
@@ -123,18 +150,46 @@ export async function POST(request: NextRequest) {
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
     });
-    if (!response.ok) return reply({ error: 'The sentiment service is unavailable. Try again later.' }, 502);
+    upstreamStatus = response.status;
+    upstreamRequestId = safe(response.headers.get('x-request-id') ?? response.headers.get('x-vercel-id'));
+    if (!response.ok) {
+      const failure: unknown = await response.json().catch(() => null);
+      const top = object(failure);
+      const error = object(top.error);
+      log('error', 'sentiment_gateway_http_error', {
+        errorType: safe(error.type ?? top.error_type),
+        errorCode: safe(error.code ?? top.code),
+        message: safe(error.message ?? top.message),
+      });
+      return reply({ error: 'The sentiment service is unavailable. Try again later.' }, 502);
+    }
+    stage = 'response_json';
     const result = await response.json();
     const answer = result?.answers?.sentiment;
     if (answer?.type !== 'choice' || typeof answer.choice !== 'string'
         || !Object.hasOwn(sentiments, answer.choice)
         || typeof answer.confidence !== 'number' || !Number.isFinite(answer.confidence)
         || answer.confidence < 0 || answer.confidence > 1) {
+      log('error', 'sentiment_gateway_invalid_answer', {
+        hasAnswers: Boolean(result?.answers),
+        hasSentiment: Boolean(answer),
+        isChoice: answer?.type === 'choice',
+        hasAllowedChoice: typeof answer?.choice === 'string' && Object.hasOwn(sentiments, answer.choice),
+        hasValidConfidence: typeof answer?.confidence === 'number' && Number.isFinite(answer.confidence)
+          && answer.confidence >= 0 && answer.confidence <= 1,
+      });
       return reply({ error: 'The sentiment service returned an invalid result.' }, 502);
     }
+    log('info', 'sentiment_gateway_success', {
+      generationId: safe(result?.provider_metadata?.gateway?.generationId),
+    });
     return reply({ sentiment: answer.choice, confidence: answer.confidence });
-  } catch {
-    console.error('The sentiment provider request failed.');
+  } catch (error) {
+    const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+    log('error', 'sentiment_gateway_exception', {
+      stage,
+      failureKind: timedOut ? 'timeout' : stage === 'response_json' && error instanceof SyntaxError ? 'invalid_json' : 'network',
+    });
     return reply({ error: 'The sentiment service is unavailable. Try again later.' }, 502);
   }
 }

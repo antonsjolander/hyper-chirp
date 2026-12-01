@@ -27,6 +27,8 @@ describe('POST /api/sentiment', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-01T10:00:00Z'));
     vi.stubEnv('SENTIMENT_ENABLED', 'true');
@@ -44,6 +46,7 @@ describe('POST /api/sentiment', () => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it('returns a slim validated answer and fixes the model and question on the server', async () => {
@@ -198,6 +201,75 @@ describe('POST /api/sentiment', () => {
     expect(response.status).toBe(502);
     expect(await response.text()).not.toContain(apiKey);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(vi.mocked(console.error).mock.calls[0][0]))).toEqual(expect.objectContaining({
+      event: 'sentiment_gateway_exception', stage: 'request', failureKind: 'network',
+    }));
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(apiKey);
+  });
+
+  it('logs Gateway HTTP errors with status and request ID while redacting sensitive values', async () => {
+    const content = 'Private student message';
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: {
+      type: 'invalid_request_error', code: 'unknown_model',
+      message: `Unknown model. ${apiKey} ${classCode} ${makeupCode} ${content} Bearer another-token vck_anothersecret sk-anothersecret`,
+    } }), { status: 400, headers: { 'x-request-id': 'gateway-request-123' } }));
+    const response = await POST(request({ content }));
+    expect(response.status).toBe(502);
+    const logs = JSON.stringify(vi.mocked(console.error).mock.calls);
+    const entry = JSON.parse(String(vi.mocked(console.error).mock.calls[0][0]));
+    expect(entry).toEqual(expect.objectContaining({
+      event: 'sentiment_gateway_http_error', upstreamStatus: 400,
+      upstreamRequestId: 'gateway-request-123', errorType: 'invalid_request_error',
+      errorCode: 'unknown_model', durationMs: expect.any(Number),
+    }));
+    expect(entry.message).toContain('Unknown model.');
+    for (const secret of [apiKey, classCode, makeupCode, content, 'another-token', 'vck_anothersecret', 'sk-anothersecret']) {
+      expect(logs).not.toContain(secret);
+    }
+    expect(await response.text()).not.toContain('unknown_model');
+  });
+
+  it('logs TypeSafe authentication errors and non-JSON upstream failures', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ message: 'Authentication failed', error_type: 'authentication_error' }), { status: 401 }));
+    expect((await POST(request())).status).toBe(502);
+    expect(JSON.parse(String(vi.mocked(console.error).mock.calls[0][0]))).toEqual(expect.objectContaining({
+      upstreamStatus: 401, errorType: 'authentication_error', message: 'Authentication failed',
+    }));
+    fetchMock.mockResolvedValueOnce(new Response('<html>Unavailable</html>', { status: 503 }));
+    expect((await POST(request())).status).toBe(502);
+    expect(JSON.parse(String(vi.mocked(console.error).mock.calls[1][0]))).toEqual(expect.objectContaining({
+      event: 'sentiment_gateway_http_error', upstreamStatus: 503,
+    }));
+  });
+
+  it('distinguishes malformed success JSON from timeouts without logging exception messages', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('not json', { status: 200 }));
+    expect((await POST(request())).status).toBe(502);
+    expect(JSON.parse(String(vi.mocked(console.error).mock.calls[0][0]))).toEqual(expect.objectContaining({
+      event: 'sentiment_gateway_exception', upstreamStatus: 200, stage: 'response_json', failureKind: 'invalid_json',
+    }));
+    fetchMock.mockRejectedValueOnce(new DOMException(apiKey, 'TimeoutError'));
+    expect((await POST(request())).status).toBe(502);
+    expect(JSON.parse(String(vi.mocked(console.error).mock.calls[1][0]))).toEqual(expect.objectContaining({
+      event: 'sentiment_gateway_exception', stage: 'request', failureKind: 'timeout',
+    }));
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(apiKey);
+  });
+
+  it('logs successful requests and invalid answer structure without content or raw answers', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...answer(), provider_metadata: { gateway: { generationId: 'gen_test' } } })));
+    expect((await POST(request())).status).toBe(200);
+    expect(JSON.parse(String(vi.mocked(console.info).mock.calls[0][0]))).toEqual(expect.objectContaining({
+      event: 'sentiment_gateway_success', model: 'typesafe-ai/jev-1.14.0', upstreamStatus: 200, generationId: 'gen_test',
+    }));
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(answer(apiKey))));
+    expect((await POST(request())).status).toBe(502);
+    expect(JSON.parse(String(vi.mocked(console.error).mock.calls[0][0]))).toEqual(expect.objectContaining({
+      event: 'sentiment_gateway_invalid_answer', hasAllowedChoice: false,
+    }));
+    const logs = JSON.stringify([...vi.mocked(console.info).mock.calls, ...vi.mocked(console.error).mock.calls]);
+    expect(logs).not.toContain(apiKey);
+    expect(logs).not.toContain('I loved the workshop!');
   });
 
   it('answers preflight without authentication or budget use', async () => {
